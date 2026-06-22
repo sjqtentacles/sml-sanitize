@@ -1,0 +1,8 @@
+(* Test executable basis: the sanitize library (which pulls in the vendored
+ * sml-html + sml-buffer) plus the harness and runner. *)
+$(SML_LIB)/basis/basis.mlb
+../src/sanitize.mlb
+harness.sml
+test.sml
+entry.sml
+main.sml
