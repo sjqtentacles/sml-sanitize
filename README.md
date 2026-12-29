@@ -30,7 +30,8 @@ values (reusing sml-html's `node` datatype) and serializes them back through
   attribute only the first is kept.
 - **Neutralizes URLs**: URL-bearing attributes (`href`, `src`, `data`, `srcset`,
   …) whose scheme is not allowlisted (e.g. `javascript:`, `data:`) are dropped. Relative URLs
-  (no scheme) are kept. Numeric/entity-obfuscated schemes
+  (no scheme) are kept. The values of SVG animations (`to`, `values`, …) are
+  checked in the same way. Numeric/entity-obfuscated schemes
   (`java&#115;cript:`, `javascript&#58;`) are decoded first, then rejected.
 - **Escapes all text** on output (via sml-html), so injected markup in text or
   attribute values can never break out.
@@ -150,13 +151,13 @@ examples/
   demo.sml        XSS payloads cleaned through the default policy
 test/
   harness.sml     shared assertion harness
-  test.sml        canonical XSS vectors (81 checks)
+  test.sml        canonical XSS vectors (86 checks)
   entry.sml / main.sml
 ```
 
 ## Tests
 
-81 deterministic checks against real XSS payloads: `javascript:` / `data:` URL
+86 deterministic checks against real XSS payloads: `javascript:` / `data:` URL
 neutralization (including numeric- and colon-entity obfuscation), `on*` event
 handler stripping, `<script>`/`<style>` removal with content, tag unwrapping
 that preserves children, entity decode/re-escape round-trips, and tolerant

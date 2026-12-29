@@ -367,6 +367,12 @@ struct
                    "usemap","profile","icon","lowsrc","dynsrc",
                    "srcset","imagesrcset"])
 
+  (* <animate attributeName="href" to="javascript:..."> sets the link, so the
+     values of an animation are checked as URLs too. *)
+  fun isAnimated (tag, name) =
+    (tag = "set" orelse String.isPrefix "animate" tag)
+    andalso member (name, ["to","from","by","values"])
+
   (* The URLs of a srcset, split as WHATWG HTML 4.8.4.2.1 does. A comma ends a
      candidate only after its URL or descriptors, so URLs may contain commas. *)
   fun srcsetUrls s =
@@ -400,6 +406,7 @@ struct
       | "imagesrcset" => srcsetUrls value
       | "ping" => String.tokens isWs value
       | "archive" => String.tokens (fn c => isWs c orelse c = #",") value
+      | "values" => String.tokens (fn c => c = #";") value
       | _ => [value]
 
   (* The scheme of a URL, lowercased, if it has one before any /, ?, #. Control
@@ -438,7 +445,7 @@ struct
       if String.isPrefix "on" nm then NONE           (* event handler *)
       else if nm = "srcdoc" then NONE                (* a whole HTML document *)
       else if not (member (nm, allowedAttrNames (policy, tag))) then NONE
-      else if isUrlAttr nm
+      else if (isUrlAttr nm orelse isAnimated (tag, nm))
               andalso List.exists (fn u => not (urlPermitted (#allowUrlSchemes policy, u)))
                                   (urlsOf (nm, value))
       then NONE

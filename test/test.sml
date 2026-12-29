@@ -173,6 +173,11 @@ struct
       srcset ("bad after brackets", "https://x/a f(1,2) 1x,javascript:b", false);
       srcset ("comma inside a URL", "https://x/a,b:c 1x", true);
       srcset ("empty", "", true);
+      List.app dropped
+        [ ("set", "to"), ("animate", "from"), ("animate", "by"), ("animate", "values") ];
+      checkString "values: every value is checked"
+        ("<animate></animate><animate values=\"0;/a;1\"></animate>",
+         attr ("animate", "values") "https://x;java&#10;script:y" ^ attr ("animate", "values") "0;/a;1");
       checkString "srcdoc is always dropped"
         ("<iframe></iframe>", attr ("iframe", "srcdoc") "<script>alert(1)</script>")
     end
