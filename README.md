@@ -151,13 +151,13 @@ examples/
   demo.sml        XSS payloads cleaned through the default policy
 test/
   harness.sml     shared assertion harness
-  test.sml        canonical XSS vectors (86 checks)
+  test.sml        canonical XSS vectors (89 checks)
   entry.sml / main.sml
 ```
 
 ## Tests
 
-86 deterministic checks against real XSS payloads: `javascript:` / `data:` URL
+89 deterministic checks against real XSS payloads: `javascript:` / `data:` URL
 neutralization (including numeric- and colon-entity obfuscation), `on*` event
 handler stripping, `<script>`/`<style>` removal with content, tag unwrapping
 that preserves children, entity decode/re-escape round-trips, and tolerant

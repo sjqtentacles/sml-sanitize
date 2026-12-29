@@ -240,6 +240,14 @@ struct
             else go (j+1)
         in go i end
 
+      (* HTML ignores one newline at the start of these; Html.render writes it
+         back when the text itself starts with one. *)
+      fun skipNewline (name, k) =
+        if not (member (name, ["pre","textarea","listing"])) orelse k >= n then k
+        else if at k = #"\n" then k+1
+        else if at k = #"\r" then if k+1 < n andalso at (k+1) = #"\n" then k+2 else k+1
+        else k
+
       fun loop (i, acc) =
         if i >= n then List.rev acc
         else if at i = #"<" then
@@ -292,7 +300,8 @@ struct
                    slash of <script/> *)
                 loop (skipRaw (name, k), acc)
               else
-                loop (k, TOpen (name, attrs, selfClose) :: acc)
+                loop (if selfClose then k else skipNewline (name, k),
+                      TOpen (name, attrs, selfClose) :: acc)
             end
           else
             (* a stray '<' that is not a tag: literal text *)
@@ -455,6 +464,14 @@ struct
   fun filterAttrs (policy, tag, attrs) =
     List.mapPartial (keepAttr (policy, tag)) attrs
 
+  (* Html.render writes text in these as it is, since a browser does not decode
+     it there. Escape it all the same: the output then stays text wherever it is
+     pasted, and sanitising it again changes nothing. *)
+  fun escapeText tag nodes =
+    if member (tag, ["iframe","noembed","noframes","xmp"])
+    then List.map (fn Text s => Raw (Html.render (Text s)) | nd => nd) nodes
+    else nodes
+
   (* Sanitize a node into a node list (disallowed tags expand to their kids). *)
   fun scrub policy node =
     case node of
@@ -469,7 +486,7 @@ struct
             else if member (tagL, #allowedTags policy) then
               [ Element { tag = tagL
                         , attrs = filterAttrs (policy, tagL, attrs)
-                        , children = kids } ]
+                        , children = escapeText tagL kids } ]
             else kids                                  (* unwrap: keep content *)
           end
 

@@ -178,6 +178,12 @@ struct
       checkString "values: every value is checked"
         ("<animate></animate><animate values=\"0;/a;1\"></animate>",
          attr ("animate", "values") "https://x;java&#10;script:y" ^ attr ("animate", "values") "0;/a;1");
+      checkString "text in an iframe is escaped"
+        ("<iframe>&lt;img onerror=x&gt;</iframe>",
+         Sanitize.sanitize (only ("iframe", [])) "<iframe>&lt;img onerror=x></iframe>");
+      checkString "text in an xmp is escaped, elements are kept"
+        ("<xmp>&lt;b&gt;<xmp></xmp></xmp>",
+         Sanitize.sanitize (only ("xmp", [])) "<xmp>&lt;b><xmp></xmp></xmp>");
       checkString "srcdoc is always dropped"
         ("<iframe></iframe>", attr ("iframe", "srcdoc") "<script>alert(1)</script>")
     end
@@ -196,6 +202,8 @@ struct
     ; checkString "--!> ends a comment" ("ab", d "a<!-- x --!>b")
     ; checkString "-> and --x> do not" ("ab", d "a<!-- x -> --x> --->b")
     ; checkString "comment never closed" ("a", d "a<!-- x --")
+    ; checkString "the ignored newline after <pre> does not come back"
+        ("<pre>x</pre><pre>\n\nx</pre>", d "<pre>\nx</pre><pre>\n\nx</pre>")
     ; checkString "first of a repeated attribute is kept"
         ("<p id=\"a\" title=\"t\">x</p>", d "<p id=a ID=b title=t id=c>x</p>")
     ; checkString "a bad first attribute does not give way to the second"
