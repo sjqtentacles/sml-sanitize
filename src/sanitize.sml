@@ -34,86 +34,122 @@ struct
   fun isRawDrop tag = (tag = "script") orelse (tag = "style")
 
   (* ---- entity decoding ------------------------------------------------ *)
-  (* Decode the common named + numeric character references so the canonical
+  fun isWs c = c = #" " orelse c = #"\t" orelse c = #"\n" orelse c = #"\r" orelse c = #"\f"
+
+  (* Numeric references 0x80-0x9F mean Windows-1252 characters. *)
+  val windows1252 = Vector.fromList
+    [ 0x20AC, 0x81, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021
+    , 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0x8D, 0x17D, 0x8F
+    , 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014
+    , 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0x9D, 0x17E, 0x178 ]
+
+  fun numericChar code =
+    SanitizeEntities.utf8
+      (if code = 0 orelse code > 0x10FFFF orelse (code >= 0xD800 andalso code <= 0xDFFF)
+       then 0xFFFD
+       else if code >= 0x80 andalso code <= 0x9F
+       then Vector.sub (windows1252, code - 0x80)
+       else code)
+
+  (* Decode character references to UTF-8 as a browser does, so the canonical
      in-memory text holds real characters; Html.render re-escapes on output.
-     Decoding numerics matters for security too (e.g. javascript&#58;...). *)
-  fun decodeEntities s =
+     Decoding matters for security too (e.g. javascript&#58;...). *)
+  fun decodeEntities inAttr s =
     let
       val n = size s
-      fun named "amp"  = SOME #"&"
-        | named "lt"   = SOME #"<"
-        | named "gt"   = SOME #">"
-        | named "quot" = SOME #"\""
-        | named "apos" = SOME #"'"
-        | named "nbsp" = SOME #" "
-        | named _      = NONE
+      fun at i = String.sub (s, i)
+      fun isAt (i, c) = i < n andalso at i = c
 
-      fun hexVal c =
+      fun digit (hex, c) =
         if Char.isDigit c then SOME (Char.ord c - Char.ord #"0")
-        else
-          let val l = Char.toLower c
-          in if l >= #"a" andalso l <= #"f"
-             then SOME (10 + (Char.ord l - Char.ord #"a")) else NONE
-          end
-
-      fun digitsDec (r, i, acc) =
-        if i >= size r then SOME acc
-        else if Char.isDigit (String.sub (r, i))
-        then digitsDec (r, i+1, acc*10 + (Char.ord (String.sub (r,i)) - Char.ord #"0"))
+        else if hex andalso Char.isHexDigit c
+        then SOME (10 + (Char.ord (Char.toLower c) - Char.ord #"a"))
         else NONE
-      fun digitsHex (r, i, acc) =
-        if i >= size r then SOME acc
-        else case hexVal (String.sub (r, i)) of
-                 NONE => NONE
-               | SOME v => digitsHex (r, i+1, acc*16 + v)
 
-      fun parseNum body =
-        (* body is the text between '&' and ';' starting with '#' *)
-        let val rest = String.extract (body, 1, NONE)  (* drop '#' *)
+      (* i is just past "&#" *)
+      fun numeric i =
+        let
+          val hex = isAt (i, #"x") orelse isAt (i, #"X")
+          val start = if hex then i+1 else i
+          (* stop counting above the last code point, so nothing overflows *)
+          fun go (j, code) =
+            case if j < n then digit (hex, at j) else NONE of
+                NONE => (j, code)
+              | SOME v => go (j+1, Int.min (0x110000, code * (if hex then 16 else 10) + v))
+          val (j, code) = go (start, 0)
         in
-          if rest = "" then NONE
-          else if String.sub (rest,0) = #"x" orelse String.sub (rest,0) = #"X"
-          then if size rest < 2 then NONE
-               else digitsHex (String.extract (rest,1,NONE), 0, 0)
-          else digitsDec (rest, 0, 0)
+          if j = start then NONE
+          else SOME (numericChar code, if isAt (j, #";") then j+1 else j)
         end
 
-      (* find ';' within a small window after position j (the '&' is at j) *)
-      fun findSemi j =
+      (* i is just past "&" *)
+      fun named i =
         let
-          val limit = Int.min (n, j + 12)
-          fun go k = if k >= limit then NONE
-                     else if String.sub (s, k) = #";" then SOME k
-                     else go (k+1)
-        in go (j+1) end
+          fun nameEnd j = if j < n andalso Char.isAlphaNum (at j) then nameEnd (j+1) else j
+          val j = nameEnd i
+          (* the longest name that works without ';' *)
+          fun legacy k =
+            if k = 0 then NONE
+            else
+              let val name = String.substring (s, i, k) in
+                if not (SanitizeEntities.isLegacy name) then legacy (k-1)
+                (* in an attribute, "?a=1&copy=2" is not a reference *)
+                else if inAttr andalso i+k < n
+                        andalso (at (i+k) = #"=" orelse Char.isAlphaNum (at (i+k)))
+                then NONE
+                else Option.map (fn t => (t, i+k)) (SanitizeEntities.find name)
+              end
+          val full = if isAt (j, #";")
+                     then SanitizeEntities.find (String.substring (s, i, j-i)) else NONE
+        in
+          case full of
+              SOME t => SOME (t, j+1)
+            | NONE => legacy (Int.min (j-i, SanitizeEntities.maxLegacy))
+        end
 
-      fun loop (i, acc) =
-        if i >= n then String.concat (List.rev acc)
-        else if String.sub (s, i) = #"&" then
-          (case findSemi i of
-               NONE => loop (i+1, "&" :: acc)
-             | SOME semi =>
-                 let
-                   val body = String.substring (s, i+1, semi - (i+1))
-                   val decoded =
-                     if body = "" then NONE
-                     else if String.sub (body, 0) = #"#"
-                     then (case parseNum body of
-                               SOME code => if code >= 0 andalso code <= 255
-                                            then SOME (String.str (Char.chr code))
-                                            else NONE
-                             | NONE => NONE)
-                     else (case named body of
-                               SOME c => SOME (String.str c)
-                             | NONE => NONE)
-                 in
-                   case decoded of
-                       SOME str => loop (semi+1, str :: acc)
-                     | NONE => loop (i+1, "&" :: acc)
-                 end)
-        else loop (i+1, String.str (String.sub (s, i)) :: acc)
+      (* s[start..i) is text not yet copied *)
+      fun loop (i, start, acc) =
+        if i >= n then String.concat (List.rev (String.extract (s, start, NONE) :: acc))
+        else if at i <> #"&" then loop (i+1, start, acc)
+        else
+          case if isAt (i+1, #"#") then numeric (i+2) else named (i+1) of
+              SOME (t, j) => loop (j, j, t :: String.substring (s, start, i-start) :: acc)
+            | NONE => loop (i+1, start, acc)
     in
-      loop (0, [])
+      loop (0, 0, [])
+    end
+
+  (* ---- repeated attributes -------------------------------------------- *)
+  fun sort less xs =
+    let
+      fun merge ([], ys) = ys
+        | merge (xs, []) = xs
+        | merge (x :: xs, y :: ys) =
+            if less (y, x) then y :: merge (x :: xs, ys) else x :: merge (xs, y :: ys)
+    in
+      case xs of
+          [] => xs
+        | [_] => xs
+        | _ => let val k = List.length xs div 2
+               in merge (sort less (List.take (xs, k)), sort less (List.drop (xs, k))) end
+    end
+
+  (* Keep the first attribute of each name, as an HTML parser does. The list is
+     sorted rather than searched, so a tag with very many attributes is no
+     problem. *)
+  fun dropRepeats attrs =
+    let
+      val indexed =
+        ListPair.zip (List.tabulate (List.length attrs, fn i => i),
+                      List.map (fn (a as (name, _)) => (lower name, a)) attrs)
+      fun byName ((i, (a, _)), (j, (b, _))) =
+        case String.compare (a, b) of LESS => true | EQUAL => i < j | GREATER => false
+      fun firsts (x :: y :: rest) =
+            if #1 (#2 x) = #1 (#2 y) then firsts (x :: rest) else x :: firsts (y :: rest)
+        | firsts xs = xs
+    in
+      List.map (fn (_, (_, a)) => a)
+        (sort (fn ((i, _), (j, _)) => i < j) (firsts (sort byName indexed)))
     end
 
   (* ---- tokenizer ------------------------------------------------------ *)
@@ -124,7 +160,6 @@ struct
 
   fun isNameStart c = Char.isAlpha c
   fun isNameChar  c = Char.isAlphaNum c orelse c = #"-" orelse c = #":" orelse c = #"_"
-  fun isWs c = c = #" " orelse c = #"\t" orelse c = #"\n" orelse c = #"\r" orelse c = #"\f"
 
   fun tokenize s =
     let
@@ -156,14 +191,16 @@ struct
               val j = go i
           in (String.substring (s, i, j-i), j) end
 
+      fun attrsOf acc = dropRepeats (List.rev acc)
+
       (* parse attributes until '>' or '/>'; returns (attrs, selfClose, nextIndex)
          nextIndex points just past '>' *)
       fun readAttrs (i, acc) =
         let val i = skipWs i in
-          if i >= n then (List.rev acc, false, i)
-          else if at i = #">" then (List.rev acc, false, i+1)
+          if i >= n then (attrsOf acc, false, i)
+          else if at i = #">" then (attrsOf acc, false, i+1)
           else if at i = #"/" then
-            (if i+1 < n andalso at (i+1) = #">" then (List.rev acc, true, i+2)
+            (if i+1 < n andalso at (i+1) = #">" then (attrsOf acc, true, i+2)
              else readAttrs (i+1, acc))  (* stray slash *)
           else
             let
@@ -176,21 +213,23 @@ struct
                     let
                       val k = skipWs (j+1)
                       val (value, i3) = readValue k
-                    in readAttrs (i3, (name, decodeEntities value) :: acc) end
+                    in readAttrs (i3, (name, decodeEntities true value) :: acc) end
                   else
                     readAttrs (i2, (name, "") :: acc)  (* boolean attribute *)
                 end
             end
         end
 
-      (* skip raw-text element content (script/style) up to matching close. *)
+      (* skip raw-text element content (script/style) up to matching close. The
+         name must end there: </scripts> does not close a script. *)
       fun skipRaw (tag, i) =
         let
           val close = "</" ^ tag
           val cl = size close
           fun matchAt j =
-            j + cl <= n
+            j + cl < n
             andalso lower (String.substring (s, j, cl)) = close
+            andalso (isWs (at (j+cl)) orelse at (j+cl) = #"/" orelse at (j+cl) = #">")
           fun go j =
             if j >= n then n
             else if at j = #"<" andalso matchAt j then
@@ -208,16 +247,29 @@ struct
             (* comment or declaration *)
             if i+3 < n andalso at (i+2) = #"-" andalso at (i+3) = #"-" then
               let
+                fun has (j, t) =
+                  j + size t <= n andalso String.substring (s, j, size t) = t
+                (* "-->" or "--!>" *)
                 fun toEnd j =
-                  if j+2 < n then
-                    (if at j = #"-" andalso at (j+1) = #"-" andalso at (j+2) = #">"
-                     then j+3 else toEnd (j+1))
-                  else n
-              in loop (toEnd (i+4), acc) end
+                  if j >= n then n
+                  else if at j <> #"-" then toEnd (j+1)
+                  else if has (j, "-->") then j+3
+                  else if has (j, "--!>") then j+4
+                  else toEnd (j+1)
+                (* "<!-->" and "<!--->" are whole comments *)
+                val j = i+4
+                val stop = if has (j, ">") then j+1
+                           else if has (j, "->") then j+2
+                           else toEnd j
+              in loop (stop, acc) end
             else
               let fun toGt j = if j < n andalso at j <> #">" then toGt (j+1)
                                else if j < n then j+1 else j
               in loop (toGt (i+2), acc) end
+          else if i+1 < n andalso at (i+1) = #"?" then
+            (* "<?xml ...>" is a comment in HTML *)
+            let fun toGt j = if j >= n then n else if at j = #">" then j+1 else toGt (j+1)
+            in loop (toGt (i+2), acc) end
           else if i+1 < n andalso at (i+1) = #"/" then
             (* close tag *)
             let
@@ -236,9 +288,9 @@ struct
               val (attrs, selfClose, k) = readAttrs (j, [])
             in
               if isRawDrop name then
-                (* drop the element AND its content entirely *)
-                (if selfClose then loop (k, acc)
-                 else loop (skipRaw (name, k), acc))
+                (* drop the element AND its content entirely; HTML ignores the
+                   slash of <script/> *)
+                loop (skipRaw (name, k), acc)
               else
                 loop (k, TOpen (name, attrs, selfClose) :: acc)
             end
@@ -251,7 +303,7 @@ struct
             fun go j = if j < n andalso at j <> #"<" then go (j+1) else j
             val j = go i
             val raw = String.substring (s, i, j-i)
-          in loop (j, TText (decodeEntities raw) :: acc) end
+          in loop (j, TText (decodeEntities false raw) :: acc) end
     in
       loop (0, [])
     end
@@ -310,7 +362,45 @@ struct
   (* ---- URL scheme checking ------------------------------------------- *)
   fun isUrlAttr name =
     member (name, ["href","src","action","formaction","poster","cite",
-                   "background","longdesc","xlink:href"])
+                   "background","longdesc","xlink:href",
+                   "data","ping","manifest","codebase","archive","classid",
+                   "usemap","profile","icon","lowsrc","dynsrc",
+                   "srcset","imagesrcset"])
+
+  (* The URLs of a srcset, split as WHATWG HTML 4.8.4.2.1 does. A comma ends a
+     candidate only after its URL or descriptors, so URLs may contain commas. *)
+  fun srcsetUrls s =
+    let
+      val n = size s
+      fun at i = String.sub (s, i)
+      fun skip p i = if i < n andalso p (at i) then skip p (i+1) else i
+      fun descriptors i =
+        if i >= n then i
+        else if at i = #"," then i+1
+        else if at i = #"(" then descriptors (skip (fn c => c <> #")") i)
+        else descriptors (i+1)
+      fun go (i, acc) =
+        let val i = skip (fn c => isWs c orelse c = #",") i in
+          if i >= n then acc
+          else
+            let
+              val j = skip (not o isWs) i
+              fun trim k = if at (k-1) = #"," then trim (k-1) else k
+              val k = trim j
+            in
+              go (if k < j then j else descriptors j, String.substring (s, i, k-i) :: acc)
+            end
+        end
+    in go (0, []) end
+
+  (* The URLs in the value of a URL attribute. *)
+  fun urlsOf (name, value) =
+    case name of
+        "srcset" => srcsetUrls value
+      | "imagesrcset" => srcsetUrls value
+      | "ping" => String.tokens isWs value
+      | "archive" => String.tokens (fn c => isWs c orelse c = #",") value
+      | _ => [value]
 
   (* The scheme of a URL, lowercased, if it has one before any /, ?, #. Control
      and whitespace characters are stripped first (obfuscation defence). *)
@@ -346,8 +436,11 @@ struct
   fun keepAttr (policy, tag) (name, value) =
     let val nm = lower name in
       if String.isPrefix "on" nm then NONE           (* event handler *)
+      else if nm = "srcdoc" then NONE                (* a whole HTML document *)
       else if not (member (nm, allowedAttrNames (policy, tag))) then NONE
-      else if isUrlAttr nm andalso not (urlPermitted (#allowUrlSchemes policy, value))
+      else if isUrlAttr nm
+              andalso List.exists (fn u => not (urlPermitted (#allowUrlSchemes policy, u)))
+                                  (urlsOf (nm, value))
       then NONE
       else SOME (nm, value)
     end

@@ -26,13 +26,16 @@ values (reusing sml-html's `node` datatype) and serializes them back through
 - **Removes `<script>` and `<style>` entirely**, including their content,
   regardless of policy.
 - **Strips disallowed attributes**, and always strips `on*` event handlers
-  (`onclick`, `onerror`, …), case-insensitively.
-- **Neutralizes URLs**: URL-bearing attributes (`href`, `src`, …) whose scheme
-  is not allowlisted (e.g. `javascript:`, `data:`) are dropped. Relative URLs
+  (`onclick`, `onerror`, …), case-insensitively, and `srcdoc`. Of a repeated
+  attribute only the first is kept.
+- **Neutralizes URLs**: URL-bearing attributes (`href`, `src`, `data`, `srcset`,
+  …) whose scheme is not allowlisted (e.g. `javascript:`, `data:`) are dropped. Relative URLs
   (no scheme) are kept. Numeric/entity-obfuscated schemes
   (`java&#115;cript:`, `javascript&#58;`) are decoded first, then rejected.
 - **Escapes all text** on output (via sml-html), so injected markup in text or
   attribute values can never break out.
+- **Decodes character references** (all the named ones of HTML, and numeric) to
+  UTF-8, so `&eacute;` comes out as the character. Input should be UTF-8.
 
 Tags and attribute names are lowercased; attributes are emitted in source order.
 
@@ -136,6 +139,7 @@ sml.pkg                                       smlpkg manifest (requires sml-html
 Makefile                                      MLton + Poly/ML targets
 .github/workflows/ci.yml                      CI: MLton + Poly/ML
 src/
+  entities.sml    named character references
   sanitize.sig    SANITIZE signature
   sanitize.sml    tolerant parser + allowlist filter
   sanitize.mlb    library basis (brings vendored sml-html)
@@ -146,13 +150,13 @@ examples/
   demo.sml        XSS payloads cleaned through the default policy
 test/
   harness.sml     shared assertion harness
-  test.sml        canonical XSS vectors (33 checks)
+  test.sml        canonical XSS vectors (81 checks)
   entry.sml / main.sml
 ```
 
 ## Tests
 
-33 deterministic checks against real XSS payloads: `javascript:` / `data:` URL
+81 deterministic checks against real XSS payloads: `javascript:` / `data:` URL
 neutralization (including numeric- and colon-entity obfuscation), `on*` event
 handler stripping, `<script>`/`<style>` removal with content, tag unwrapping
 that preserves children, entity decode/re-escape round-trips, and tolerant
