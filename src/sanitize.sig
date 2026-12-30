@@ -12,9 +12,15 @@
        regardless of policy;
      - attributes not allowed for a tag are dropped; `on*` event-handler
        attributes are always dropped;
-     - URL attributes (href, src, ...) whose scheme is not in
-       `allowUrlSchemes` (e.g. `javascript:`, `data:`) have the attribute
+     - URL attributes (href, src, data, srcset, ...) with a scheme that is not
+       in `allowUrlSchemes` (e.g. `javascript:`, `data:`) have the attribute
        dropped; relative URLs (no scheme) are kept;
+     - so have `to`, `from`, `by` and `values` of SVG animation elements, which
+       can set such an attribute;
+     - `srcdoc` is always dropped, since its value is an HTML document;
+     - of a repeated attribute only the first is kept;
+     - character references are decoded to UTF-8, so the output is UTF-8 if the
+       input is;
      - output attribute and child ordering is stable (source order), so the
        serialized HTML is deterministic and byte-identical across compilers. *)
 
